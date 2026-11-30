@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import MarkdownMessage from './components/MarkdownMessage.vue';
 import BaseChatBenchmark from './components/BaseChatBenchmark.vue';
 import ChatErrorNotice from './components/ChatErrorNotice.vue';
+import KnowledgeLibrary from './components/KnowledgeLibrary.vue';
 import { APP_REGISTRY } from './config/apps.js';
 import { useChat } from './composables/useChat.js';
 
@@ -10,7 +11,17 @@ const {
   activeApp, activeAppId, session, pending, pendingMessage, streamedAnswer, streamStage,
   setDraft, selectApp, newConversation, send, restoreFailedDraft,
 } = useChat();
-const workspaceView = ref('chat');
+const workspaceView = ref(new URLSearchParams(window.location.search).get('view') === 'knowledge' ? 'knowledge' : 'chat');
+function switchWorkspace(view) {
+  workspaceView.value = view;
+  const url = new URL(window.location.href);
+  if (view === 'knowledge') url.searchParams.set('view', 'knowledge');
+  else {
+    url.searchParams.delete('view');
+    url.searchParams.delete('dir');
+  }
+  history.replaceState(history.state, '', url);
+}
 const delivery = ref('complete');
 const messageInput = ref(null);
 const messageList = ref(null);
@@ -73,9 +84,11 @@ watch([() => session.value.messages.length, pending, streamedAnswer, activeAppId
         <div><p class="eyebrow">YOUR AI WORKSPACE</p><h1>AI 应用工作台</h1></div>
         <div class="workspace-switch" role="group" aria-label="工作台视图">
           <button type="button" aria-controls="chat-workspace" :aria-pressed="workspaceView === 'chat'"
-                  @click="workspaceView = 'chat'">聊天</button>
+                  @click="switchWorkspace('chat')">聊天</button>
           <button type="button" aria-controls="benchmark-workspace" :aria-pressed="workspaceView === 'benchmark'"
-                  @click="workspaceView = 'benchmark'">BaseChat Benchmark</button>
+                  @click="switchWorkspace('benchmark')">BaseChat Benchmark</button>
+          <button type="button" aria-controls="knowledge-workspace" :aria-pressed="workspaceView === 'knowledge'"
+                  @click="switchWorkspace('knowledge')">知识库文件</button>
         </div>
       </div>
       <div v-show="workspaceView === 'chat'" id="chat-workspace" class="workspace">
@@ -198,6 +211,7 @@ watch([() => session.value.messages.length, pending, streamedAnswer, activeAppId
         </section>
       </div>
 
+      <KnowledgeLibrary v-show="workspaceView === 'knowledge'" :active="workspaceView === 'knowledge'" id="knowledge-workspace" />
       <BaseChatBenchmark v-show="workspaceView === 'benchmark'" id="benchmark-workspace" />
 
       <details class="developer-resources">
