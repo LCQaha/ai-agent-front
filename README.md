@@ -1,10 +1,12 @@
-# AI Agent Front
+# 妆研助手
 
-从后端静态页面抽出的独立 Vue 3 + Vite 项目。在聊天页的「当前应用」选择 **FirstApp**，可用完整回复或 SSE 连续对话。**LoveApp** 保留原有的完整回复入口。
+首页直接进入美妆咨询，可以输入产品名、肤质或选购问题。页头的「接口测试」和「数据库维护平台」各自打开独立标签页，首次进入时加载对应页面。
 
-## BaseChat Benchmark
+妆研助手支持匿名提问。首页默认通过 SSE 逐段显示回答，每次检索只发送本轮问题。完整问答保存在当前标签页，刷新后可继续翻看。点击「新建会话」可以清空记录。若接收中断，页面保留收到的正文并标记中断，可编辑问题重新发送。
 
-启动监听 `8090` 的 Spring Boot 后端和前端开发服务器后，在工作台打开 **BaseChat Benchmark**。编辑测试输入并运行一次，页面会显示本次模型回答和浏览器测得的请求往返耗时。每次运行都是独立的单轮请求。
+## 接口测试
+
+启动监听 `8090` 的 Spring Boot 后端和前端开发服务器后，点击页头的「接口测试」。默认使用 FirstApp，可测试多轮对话及 SSE。切换到 Benchmark 后，编辑测试输入并运行，页面会显示本次模型回答和浏览器测得的请求往返耗时。每次 Benchmark 运行都是独立的单轮请求。两种测试在同一标签页内切换时各自保留草稿和结果。
 
 在输入框下方选择回复方式，再点击 **运行测试**。**完整回复** 使用普通 JSON 接口。**纯文本流** 通过 `POST /api/ai/benchmark-stream` 逐段显示正文。**事件流（SSE）** 通过 `POST /api/ai/benchmark-event-stream` 接收阶段通知和正文片段。两种流式模式都记录首段正文耗时。
 
@@ -14,7 +16,7 @@
 
 ## 本地运行
 
-1. 在本地 `8090` 端口启动 mock 服务，注册 `POST /ai/love/v1`，返回 `{"conversationId":"demo","answer":"你好"}` 即可联调聊天页面。
+1. 在本地 `8090` 端口启动已启用知识库和 ETL 的后端。首页调用 `POST /ai/kb/ask/event-stream`，以 `turn.started` 开始，逐段接收 `answer.delta`，在 `turn.finished` 时结束。兼容旧后端时，仅在流接口返回 HTTP 404 或 405 后调用同步接口 `POST /ai/kb/ask`。
 2. 使用 Node.js 24.17 或兼容版本（具体范围见 `package.json`；有 nvm 时可执行 `nvm use`）。
 3. 在本目录执行：
 
@@ -25,7 +27,7 @@ npm run dev
 
 打开 <http://localhost:5174>。本机已有其他工程使用 5173，因此本项目使用 5174；端口被占用时会报错，不会悄悄改端口。
 
-开发时，前端请求统一带 `/api` 前缀。Vite 代理去掉开头的 `/api` 后转发到 `http://localhost:8090`。例如浏览器请求 `POST /api/ai/love/v1`，mock 收到 `POST /ai/love/v1`。健康检查同理，`/api/health` 转为 `/health`。文档路径 `/v3/api-docs`、`/swagger-ui`、`/webjars` 按原路径转发。
+开发时，前端请求统一带 `/api` 前缀。Vite 代理去掉开头的 `/api` 后转发到 `http://localhost:8090`。例如浏览器请求 `POST /api/ai/kb/ask`，mock 收到 `POST /ai/kb/ask`。健康检查同理，`/api/health` 转为 `/health`。文档路径 `/v3/api-docs`、`/swagger-ui`、`/webjars` 按原路径转发。
 
 若后端改了端口：
 
@@ -35,7 +37,7 @@ cp .env.example .env.local
 
 编辑 `.env.local` 的 `BACKEND_URL`，例如 `http://localhost:8091`，再重启 `npm run dev`。不要把 API Key 放进前端或任何 `VITE_*` 变量；此处只配置后端地址。
 
-## 页面行为
+## 多轮聊天页面行为
 
 - 发送时立即清空输入框，并在消息区显示本次问题和等待状态。等待期间可以写下一条草稿，不能重复发送或切换会话。
 - 请求失败且用户没有编辑新草稿时，恢复原文；若用户已编辑新草稿，保留新草稿，并将失败原文放到“恢复到输入框”入口中。不会用旧消息覆盖新输入。
@@ -51,18 +53,20 @@ cp .env.example .env.local
 
 ```text
 src/
-├── App.vue                       # 工作台、消息列表、输入框
+├── App.vue                       # 页头导航与页面入口
 ├── main.js                       # Vue 挂载入口
 ├── api/chat.js                   # HTTP 请求、超时、响应检查
 ├── config/apps.js                # 已接入的应用及接口注册表
 ├── composables/useChat.js        # 会话 ID、消息、草稿、请求状态
+├── components/ChatWorkspace.vue   # 聊天记录与输入框
+├── components/ApiTests.vue        # FirstApp 与 Benchmark 选择器
 ├── components/MarkdownMessage.vue
 ├── utils/markdown.js             # Markdown 解析和 HTML 清理
 └── styles/main.css               # 页面及 Markdown 样式
 tests/                           # 离线请求状态与渲染测试
 ```
 
-新增应用时先实现后端接口，再在 `APP_REGISTRY` 添加独立 `id`、`name`、`description`、`endpoint` 和 `suggestions`。默认共用 `{message, conversationId?} → {conversationId, answer}` 协议；不同协议先在请求层适配。状态按应用隔离，业务专属欢迎文案可以在 `App.vue` 中进一步组件化。
+使用 `{message, conversationId?} → {conversationId, answer}` 的对话应用在 `CONVERSATION_APPS` 注册。妆研助手使用同一聊天界面处理 `{message} → {answer}` 的单轮问答。
 
 接入同一 SSE 协议的应用可以在注册表配置 `eventStreamEndpoint`。
 

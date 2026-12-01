@@ -1,6 +1,7 @@
 import { computed, getCurrentScope, onScopeDispose, reactive, ref } from 'vue';
-import { APP_REGISTRY } from '../config/apps.js';
+import { CONVERSATION_APPS, COSMETICS_APP } from '../config/apps.js';
 import { ChatRequestError, DEFAULT_TIMEOUT_MS, sendCompleteRequest, sendEventStreamRequest, validateChatResponse } from '../api/chat.js';
+import { readCosmeticsHistory, writeCosmeticsHistory } from '../utils/cosmeticsHistory.js';
 
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
@@ -12,6 +13,7 @@ function emptySession() {
     draft: '',
     error: '',
     outcome: 'idle',
+    storageError: false,
     // Keep older failed drafts too if several requests fail while new text is being written.
     failedDrafts: [],
     get failedDraft() { return this.failedDrafts[0] ?? ''; },
@@ -49,14 +51,14 @@ async function waitForRequest(transport, parameters) {
       signal.aborted ? stopped : transport(parameters),
       stopped,
     ]);
-    return validateChatResponse(response);
+    return validateChatResponse(response, parameters.app);
   } finally {
     signal.removeEventListener('abort', onAbort);
   }
 }
 
 export function useChat({
-  apps = APP_REGISTRY, transport = sendCompleteRequest,
+  apps = CONVERSATION_APPS, transport = sendCompleteRequest,
   fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS,
 } = {}) {
   if (!apps.length || new Set(apps.map(app => app.id)).size !== apps.length) {
@@ -64,6 +66,9 @@ export function useChat({
   }
   const appMap = new Map(apps.map(app => [app.id, app]));
   const sessions = reactive(new Map(apps.map(app => [app.id, emptySession()])));
+  if (sessions.has(COSMETICS_APP.id)) {
+    Object.assign(sessions.get(COSMETICS_APP.id), readCosmeticsHistory());
+  }
   const draftVersions = new Map(apps.map(app => [app.id, 0]));
   const selectedId = ref(apps[0].id);
   const activeAppId = computed(() => selectedId.value);
@@ -112,6 +117,9 @@ export function useChat({
   function newConversation() {
     if (disposed || isPending.value) return false;
     sessions.set(selectedId.value, emptySession());
+    if (selectedId.value === COSMETICS_APP.id) {
+      session.value.storageError = !writeCosmeticsHistory([]);
+    }
     clearTimeout(expiryTimer);
     draftVersions.set(selectedId.value, 0);
     return true;
@@ -125,26 +133,35 @@ export function useChat({
   }
 
   async function receiveEventReply(options) {
+    const anonymous = options.app.id === COSMETICS_APP.id;
+    let started = false;
     let streamId;
-    await sendEventStreamRequest({
-      ...options,
-      onStage(event, data) {
-        streamStage.value = event;
-        if (event !== 'turn.started') return;
-        const id = data?.conversationId;
-        if (typeof id !== 'string' || !id.trim()
-          || (options.conversationId && id !== options.conversationId) || streamId) {
-          throw new ChatRequestError('invalid-response', '事件流返回了无效的会话编号。');
-        }
-        streamId = id;
-        rememberConversation(session.value, data);
-      },
-      onText(text) {
-        if (!streamId) throw new ChatRequestError('invalid-response', '尚未收到本轮会话编号。');
-        streamedAnswer.value += text;
-      },
-    });
-    return { conversationId: streamId, answer: streamedAnswer.value };
+    try {
+      await sendEventStreamRequest({
+        ...options,
+        onStage(event, data) {
+          streamStage.value = event;
+          if (event !== 'turn.started') return;
+          if (started) throw new ChatRequestError('invalid-response', '重复收到本轮开始事件。');
+          started = true;
+          if (anonymous) return;
+          const id = data?.conversationId;
+          if (typeof id !== 'string' || !id.trim() || (options.conversationId && id !== options.conversationId)) {
+            throw new ChatRequestError('invalid-response', '事件流返回了无效的会话编号。');
+          }
+          streamId = id;
+          rememberConversation(session.value, data);
+        },
+        onText(text) {
+          if (!started) throw new ChatRequestError('invalid-response', '尚未收到本轮开始事件。');
+          streamedAnswer.value += text;
+        },
+      });
+    } catch (error) {
+      if (error.code === 'stream-endpoint-missing' && !options.signal.aborted) return transport(options);
+      throw error;
+    }
+    return anonymous ? { answer: streamedAnswer.value } : { conversationId: streamId, answer: streamedAnswer.value };
   }
 
   async function send({ delivery = 'complete' } = {}) {
@@ -181,11 +198,12 @@ export function useChat({
         fetchImpl, timeoutMs, signal: controller.signal,
       });
       if (disposed || controller.signal.aborted) return { ok: false, code: 'disposed' };
-      rememberConversation(current, response);
+      if (appId !== COSMETICS_APP.id) rememberConversation(current, response);
       current.messages.push(
         { role: 'user', content: message },
         { role: 'assistant', content: response.answer },
       );
+      if (appId === COSMETICS_APP.id) current.storageError = !writeCosmeticsHistory(current.messages);
       current.outcome = 'success';
       // Never clear or replace the user's next draft here.
       return { ok: true };
@@ -202,7 +220,7 @@ export function useChat({
       if (error instanceof ChatRequestError && error.code === 'session_expired' && current.conversationId) {
         markExpired(current);
         current.error = '';
-      } else if (current.conversationId === null) {
+      } else if (appId !== COSMETICS_APP.id && current.conversationId === null) {
         current.error += ' 首轮未取得会话编号，可以重新发送；后台可能已执行上一条请求。';
       }
       if (draftVersions.get(appId) === versionAtSend) {

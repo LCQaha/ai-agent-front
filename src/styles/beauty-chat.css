@@ -1,0 +1,154 @@
+.beauty-home {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+}
+.beauty-home > .site-header { flex: none; }
+.beauty-home > main { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.beauty-chat {
+    --ink: var(--brand-ink);
+    --muted: var(--brand-muted);
+    --line: var(--brand-line);
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+    margin: clamp(14px, 2.4vh, 30px) 0 18px;
+    color: var(--ink);
+}
+
+.beauty-chat .chat-panel {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+    border-color: var(--line);
+    border-radius: 22px;
+    background: #fffdfb;
+    box-shadow: 0 8px 36px #47303808;
+}
+
+.beauty-chat .chat-header {
+    padding: 16px clamp(18px, 3vw, 38px);
+    border-color: var(--line);
+}
+.beauty-chat .chat-heading :is(h1, h2) { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: .01em; }
+.beauty-chat .chat-heading p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+.beauty-chat .app-avatar,
+.beauty-chat .message-avatar { background: #efdee2; color: var(--brand); font-family: var(--display-font); font-style: normal; }
+.beauty-chat .secondary-button { border-color: var(--line); border-radius: 20px; color: var(--brand); }
+.beauty-chat .secondary-button:hover:not(:disabled) { background: #f7eff0; }
+
+.beauty-chat .empty-state {
+    display: grid;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+    gap: clamp(26px, 4.2vw, 72px);
+    justify-content: stretch;
+    padding: clamp(18px, 4vh, 44px) clamp(22px, 5.4vw, 84px);
+    text-align: left;
+}
+.beauty-chat .welcome-copy { min-width: 0; }
+.beauty-chat .empty-state h2 {
+    font: 600 clamp(29px, 3.1vw, 47px)/1.3 var(--display-font);
+    letter-spacing: -.04em;
+    text-wrap: balance;
+}
+.beauty-chat .beauty-subtitle { margin: 15px 0 24px; font-size: 15px; line-height: 1.85; color: var(--muted); }
+.beauty-chat .suggestions { justify-content: flex-start; gap: 8px; }
+.beauty-chat .suggestions button {
+    min-height: 39px;
+    padding: 8px 14px;
+    border: 1px solid #dfd1d1;
+    border-radius: 22px;
+    background: #fffcfa;
+    color: #674650;
+    font-size: 13px;
+    line-height: 1.5;
+    text-align: left;
+}
+.beauty-chat .suggestions button span { color: var(--brand); }
+.beauty-chat .suggestions button:hover { border-color: #bb919f; background: #f7edef; }
+.beauty-chat .beauty-welcome-photo {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    max-height: 380px;
+    object-fit: cover;
+    display: block;
+    border-radius: 16px;
+    background: #f2e7e2;
+}
+
+.beauty-chat .messages {
+    padding: 24px max(20px, calc((100% - 860px) / 2));
+    scrollbar-color: #ccbabe transparent;
+}
+.beauty-chat .message-content { max-width: min(85%, 710px); }
+.beauty-chat .message-role { color: #77696b; font-size: 11px; }
+.beauty-chat .message-text { background: #f6f1ed; color: var(--ink); font-size: 15px; }
+.beauty-chat .message--user .message-text { color: white; background: var(--brand); }
+.beauty-chat .message--user .message-avatar { color: #695954; background: #eee6df; }
+.beauty-chat .message--pending .message-text { background: transparent; color: var(--muted); }
+.beauty-chat .markdown-message a { color: var(--brand); }
+.beauty-chat .markdown-message blockquote { background: #f1e8e7; border-color: #ba939f; color: #644f57; }
+.beauty-chat .markdown-message code,
+.beauty-chat .markdown-message th { background: #ece2df; }
+.beauty-chat .markdown-message :is(th, td) { border-color: #d7c9c8; }
+.beauty-chat .markdown-message pre { background: #392b32; }
+.beauty-chat .markdown-message pre code { background: transparent; }
+
+.beauty-chat .composer-area {
+    padding: 12px max(20px, calc((100% - 900px) / 2)) 16px;
+    background: #fffdfb;
+}
+.beauty-chat .composer { padding: 13px 16px 12px; border-color: #d9c8cb; border-radius: 15px; box-shadow: 0 3px 12px #71465a09; }
+.beauty-chat .composer:focus-within { border-color: #ac7a8a; box-shadow: 0 0 0 3px #f6eaed; }
+.beauty-chat textarea { min-height: 45px; height: 50px; font-size: 15px; }
+.beauty-chat textarea::placeholder { color: #897a7d; }
+.beauty-chat .send-button { min-height: 40px; border-radius: 22px; background: var(--brand); }
+.beauty-chat .send-button:hover:not(:disabled) { background: var(--brand-dark); }
+.beauty-chat .send-button:disabled { background: #e6dadd; color: #775e68; opacity: 1; }
+.beauty-chat #keyboard-hint,
+.beauty-chat .composer-caption { color: var(--muted); font-size: 11px; }
+.beauty-chat .field-hint { display: block; margin: 0 0 8px; }
+
+@media (max-width: 640px) {
+    .beauty-chat { margin: 12px 0; }
+    .beauty-chat .chat-panel { border-radius: 16px; }
+    .beauty-chat .chat-header { padding: 11px 14px; gap: 6px; }
+    .beauty-chat .chat-heading :is(h1, h2) { font-size: 16px; }
+    .beauty-chat .empty-state {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(75px, 165px) auto;
+        align-content: safe center;
+        align-items: start;
+        gap: 13px;
+        padding: 16px;
+    }
+    .beauty-chat .beauty-welcome-photo { grid-row: 1; border-radius: 11px; }
+    .beauty-chat .beauty-subtitle { margin: 6px 0 13px; font-size: 13px; line-height: 1.6; }
+    .beauty-chat .suggestions { max-width: none; gap: 6px; }
+    .beauty-chat .suggestions button { min-height: 36px; padding: 6px 10px; font-size: 12px; }
+    .beauty-chat .messages { padding: 16px 12px; }
+    .beauty-chat .message-content { max-width: calc(100% - 36px); }
+    .beauty-chat .message { gap: 6px; margin-bottom: 17px; }
+    .beauty-chat .message-text { font-size: 14px; }
+    .beauty-chat .composer-area { padding: 8px 12px 12px; }
+    .beauty-chat .composer { padding: 10px 12px; }
+    .beauty-chat .composer-toolbar { justify-content: flex-end; }
+    .beauty-chat #keyboard-hint { display: none; }
+    .beauty-chat textarea { font-size: 16px; }
+}
+
+@media (max-height: 690px) and (max-width: 640px) {
+    .beauty-chat .empty-state { grid-template-rows: auto; }
+    .beauty-chat .beauty-welcome-photo { display: none; }
+    .beauty-chat .composer { display: flex; gap: 8px; align-items: flex-end; }
+    .beauty-chat .composer-toolbar { flex: none; }
+    .beauty-chat .send-button { min-width: 60px; padding-inline: 10px; }
+}
+
+@media (max-width: 360px) {
+    .beauty-chat .empty-state h2 { font-size: 25px; }
+    .beauty-chat .suggestions button { padding-inline: 8px; }
+    .beauty-chat .suggestions button span { display: none; }
+}

@@ -1,4 +1,6 @@
 import { EventSourceParserStream } from 'eventsource-parser/stream';
+import { COSMETICS_APP } from '../config/apps.js';
+import { beautyAnswer } from '../utils/cosmeticsHistory.js';
 
 export const DEFAULT_TIMEOUT_MS = 150_000;
 
@@ -34,7 +36,13 @@ function httpError(status, appId) {
     ?? `后端暂时无法完成请求（HTTP ${status}），请查看后端运行日志。`);
 }
 
-export function validateChatResponse(data) {
+export function validateChatResponse(data, app) {
+  if (app?.id === COSMETICS_APP.id) {
+    if (typeof data?.answer !== 'string' || !data.answer.trim()) {
+      throw new ChatRequestError('invalid-response', '知识库没有返回有效的回答。');
+    }
+    return { answer: beautyAnswer(data) };
+  }
   if (!data || typeof data !== 'object' || Array.isArray(data)
     || typeof data.conversationId !== 'string' || !data.conversationId.trim()
     || typeof data.answer !== 'string' || !data.answer.trim()) {
@@ -62,7 +70,7 @@ export function sendCompleteRequest({ app, validateResponse = validateChatRespon
         }
         throw new ChatRequestError('network', '读取回复时连接中断，请检查网络和后端服务。');
       }
-      return validateResponse(body);
+      return validateResponse(body, app);
     },
   });
 }
@@ -165,7 +173,7 @@ async function postChat({
   }
   if (signal?.aborted) throw abortedError();
   const payload = { message: message.trim() };
-  if (conversationId !== null && conversationId !== undefined) {
+  if (appId !== COSMETICS_APP.id && conversationId !== null && conversationId !== undefined) {
     if (typeof conversationId !== 'string' || !conversationId.trim()) {
       throw new ChatRequestError('invalid-conversation', '会话编号无效，请新建会话后再试。');
     }
@@ -197,13 +205,25 @@ async function postChat({
   const request = async () => {
     const response = await fetchImpl(endpoint, {
       method: 'POST',
-      credentials: 'same-origin',
+      credentials: appId === COSMETICS_APP.id ? 'omit' : 'same-origin',
       headers: { 'Content-Type': 'application/json', Accept: accept },
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
-    // Do not read or show an error page, raw exception or other server internals.
-    if (!response.ok) throw httpError(response.status, appId);
+    if (!response.ok) {
+      // The knowledge endpoint sends a user-facing message identifying the failed RAG stage.
+      if (appId === COSMETICS_APP.id) {
+        if (accept === 'text/event-stream' && (response.status === 404 || response.status === 405)) {
+          throw new ChatRequestError('stream-endpoint-missing', '当前后端未提供美妆咨询事件流。');
+        }
+        const problem = await response.json().catch(() => null);
+        const description = problem?.message || problem?.detail;
+        if (typeof description === 'string' && description.trim()) {
+          throw new ChatRequestError('http', description);
+        }
+      }
+      throw httpError(response.status, appId);
+    }
     if (stopReason) throw stopReason;
     return read(response, controller.signal, restartIdleTimer);
   };

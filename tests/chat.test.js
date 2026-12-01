@@ -1,11 +1,9 @@
 import { effectScope } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { APP_REGISTRY } from '../src/config/apps.js';
+import { COSMETICS_APP, FIRST_APP } from '../src/config/apps.js';
 import { ChatRequestError, sendCompleteRequest, sendEventStreamRequest, sendStreamRequest } from '../src/api/chat.js';
 import { useChat } from '../src/composables/useChat.js';
 
-const app = APP_REGISTRY[0];
-const firstApp = APP_REGISTRY.find(item => item.id === 'firstapp');
 const answer = (conversationId = 'conversation-a') => ({ conversationId, answer: '**模拟回复**' });
 const response = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 const deferred = () => {
@@ -26,9 +24,9 @@ afterEach(() => {
 });
 
 describe('complete response API', () => {
-  it('registers the LoveApp and FirstApp endpoints', () => {
-    expect(app).toMatchObject({ id: 'loveapp', endpoint: '/api/ai/love/v1', streamEndpoint: null });
-    expect(APP_REGISTRY.find(item => item.id === 'firstapp')).toMatchObject({
+  it('configures the public cosmetics endpoint and the FirstApp test endpoints', () => {
+    expect(COSMETICS_APP).toMatchObject({ id: 'cosmetics', endpoint: '/api/ai/kb/ask' });
+    expect(FIRST_APP).toMatchObject({
       endpoint: '/api/ai/first-app', eventStreamEndpoint: '/api/ai/first-app/event-stream',
     });
   });
@@ -38,7 +36,7 @@ describe('complete response API', () => {
     const chat = createChat({ fetchImpl });
     chat.setDraft(' 第一条消息 ');
     await chat.send();
-    expect(fetchImpl.mock.calls[0][0]).toBe('/api/ai/love/v1');
+    expect(fetchImpl.mock.calls[0][0]).toBe('/api/ai/first-app');
     expect(fetchImpl.mock.calls[0][1].method).toBe('POST');
     expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({ message: '第一条消息' });
     chat.setDraft('第二条消息');
@@ -52,7 +50,7 @@ describe('complete response API', () => {
   it('does not read HTTP error bodies, retry or expose server internals', async () => {
     const readError = vi.fn(async () => ({ error: '<html>internal-secret</html>' }));
     const fetchImpl = vi.fn(async () => ({ ok: false, status: 500, json: readError }));
-    await expect(sendCompleteRequest({ app, message: '问题', fetchImpl })).rejects.toMatchObject({
+    await expect(sendCompleteRequest({ app: FIRST_APP, message: '问题', fetchImpl })).rejects.toMatchObject({
       code: 'http', message: expect.stringContaining('HTTP 500'),
     });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
@@ -62,13 +60,13 @@ describe('complete response API', () => {
   it('retains an optional server-supplied expiry date', async () => {
     const expiresAt = '2026-11-26T16:20:30.123456Z';
     for (const body of [answer(), { ...answer(), expiresAt }]) {
-      await expect(sendCompleteRequest({ app: firstApp, message: '问题', fetchImpl: async () => response(body) }))
+      await expect(sendCompleteRequest({ app: FIRST_APP, message: '问题', fetchImpl: async () => response(body) }))
         .resolves.toEqual(body);
     }
   });
 
   it.each([sendCompleteRequest, sendEventStreamRequest])('maps FirstApp HTTP 410 to session_expired', async send => {
-    const options = { app: firstApp, message: '续聊', conversationId: 'old-id',
+    const options = { app: FIRST_APP, message: '续聊', conversationId: 'old-id',
       fetchImpl: async () => response({ detail: 'internal-details' }, 410) };
     await expect(send(options)).rejects.toMatchObject({
       code: 'session_expired', message: expect.not.stringContaining('internal-details'),
@@ -83,15 +81,15 @@ describe('complete response API', () => {
     { conversationId: 'id', answer: ' \n ' },
     { conversationId: 'id', answer: 42 },
   ])('rejects malformed successful responses: %j', async (body) => {
-    await expect(sendCompleteRequest({ app, message: '问题', fetchImpl: async () => response(body) }))
+    await expect(sendCompleteRequest({ app: FIRST_APP, message: '问题', fetchImpl: async () => response(body) }))
       .rejects.toMatchObject({ code: 'invalid-response' });
   });
 
   it('sanitizes malformed JSON and network errors', async () => {
-    await expect(sendCompleteRequest({ app, message: '问题', fetchImpl: async () => ({
+    await expect(sendCompleteRequest({ app: FIRST_APP, message: '问题', fetchImpl: async () => ({
       ok: true, status: 200, json: async () => { throw new SyntaxError('<html>secret</html>'); },
     }) })).rejects.toMatchObject({ code: 'invalid-json', message: expect.not.stringContaining('secret') });
-    await expect(sendCompleteRequest({ app, message: '问题', fetchImpl: async () => {
+    await expect(sendCompleteRequest({ app: FIRST_APP, message: '问题', fetchImpl: async () => {
       throw new TypeError('private-key-and-stack');
     } })).rejects.toMatchObject({ code: 'network', message: expect.not.stringContaining('private-key') });
   });
@@ -99,7 +97,7 @@ describe('complete response API', () => {
   it('times out even if the transport ignores its abort signal', async () => {
     vi.useFakeTimers();
     let signal;
-    const waiting = sendCompleteRequest({ app, message: '问题', timeoutMs: 100,
+    const waiting = sendCompleteRequest({ app: FIRST_APP, message: '问题', timeoutMs: 100,
       fetchImpl: (url, options) => { signal = options.signal; return new Promise(() => {}); },
     });
     const rejected = expect(waiting).rejects.toMatchObject({
@@ -112,7 +110,7 @@ describe('complete response API', () => {
 
   it('supports aborting frontend waiting without claiming backend cancellation', async () => {
     const controller = new AbortController();
-    const request = sendCompleteRequest({ app, message: '问题', signal: controller.signal,
+    const request = sendCompleteRequest({ app: FIRST_APP, message: '问题', signal: controller.signal,
       fetchImpl: () => new Promise(() => {}),
     });
     controller.abort();
@@ -125,7 +123,7 @@ describe('complete response API', () => {
     const controller = new AbortController();
     controller.abort();
     const fetchImpl = vi.fn();
-    await expect(sendCompleteRequest({ app, message: '问题', signal: controller.signal, fetchImpl }))
+    await expect(sendCompleteRequest({ app: FIRST_APP, message: '问题', signal: controller.signal, fetchImpl }))
       .rejects.toMatchObject({ code: 'aborted' });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -135,7 +133,7 @@ describe('SSE failure events', () => {
   function failedTurn(error) {
     const body = `event: turn.finished\ndata: ${JSON.stringify({ status: 'failed', error })}\n\n`;
     return sendEventStreamRequest({
-      app: APP_REGISTRY.find(item => item.id === 'firstapp'),
+      app: FIRST_APP,
       message: '问题',
       fetchImpl: async () => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }),
     });
@@ -170,7 +168,7 @@ describe('SSE waiting time', () => {
     const stream = new ReadableStream({ start(controller) { source = controller; } });
     const onText = vi.fn();
     const request = sendEventStreamRequest({
-      app: firstApp, message: '问题', timeoutMs: 100, idleTimeoutMs: 60, onText,
+      app: FIRST_APP, message: '问题', timeoutMs: 100, idleTimeoutMs: 60, onText,
       fetchImpl: async () => new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }),
     });
     const send = (event, data) => source.enqueue(
@@ -306,7 +304,7 @@ describe('Vue conversation state', () => {
     chat.setDraft('仅发一次');
     const sending = chat.send();
     expect(await chat.send()).toEqual({ ok: false, ignored: true });
-    expect(chat.selectApp(app.id)).toBe(false);
+    expect(chat.selectApp(FIRST_APP.id)).toBe(false);
     expect(chat.newConversation()).toBe(false);
     expect(transport).toHaveBeenCalledTimes(1);
     network.resolve(answer());
@@ -314,20 +312,20 @@ describe('Vue conversation state', () => {
   });
 
   it('isolates apps and starts a new conversation without affecting other apps', async () => {
-    const apps = [app, { ...app, id: 'fixture', endpoint: '/fixture' }];
+    const apps = [FIRST_APP, { ...FIRST_APP, id: 'fixture', endpoint: '/fixture' }];
     const transport = vi.fn(async ({ app: selected }) => answer(`id-${selected.id}`));
     const chat = createChat({ apps, transport });
-    chat.setDraft('LoveApp问题');
+    chat.setDraft('FirstApp问题');
     await chat.send();
-    chat.setDraft('LoveApp草稿');
+    chat.setDraft('FirstApp草稿');
     chat.selectApp('fixture');
     expect(chat.session.value.conversationId).toBe(null);
     chat.setDraft('另一应用问题');
     await chat.send();
     expect(chat.session.value.conversationId).toBe('id-fixture');
-    chat.selectApp(app.id);
-    expect(chat.session.value.conversationId).toBe('id-loveapp');
-    expect(chat.session.value.draft).toBe('LoveApp草稿');
+    chat.selectApp(FIRST_APP.id);
+    expect(chat.session.value.conversationId).toBe('id-firstapp');
+    expect(chat.session.value.draft).toBe('FirstApp草稿');
     expect(chat.session.value.messages).toHaveLength(2);
     chat.newConversation();
     expect(chat.session.value.conversationId).toBe(null);

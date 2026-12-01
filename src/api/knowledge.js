@@ -21,7 +21,7 @@ async function request(path, { method = 'POST', body, grant, taskToken, signal }
     const error = await response.json().catch(() => ({}));
     const hints = {
       404: '未找到知识库上传接口或任务，请确认后端已启用 kb 配置。',
-      502: '工作台未收到后端响应，请检查 Spring Boot 是否已启动，以及前端代理的后端地址。',
+      502: '维护平台未收到后端响应，请检查 Spring Boot 是否已启动，以及前端代理的后端地址。',
     };
     const retry = response.headers.get('Retry-After');
     const retryAt = /^\d+$/.test(retry ?? '') ? Date.now() + Number(retry) * 1000 : Date.parse(retry);

@@ -1,0 +1,24 @@
+.workspace-switch {
+    display: inline-flex;
+    flex-wrap: wrap;
+    max-width: 100%;
+    padding: 3px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+}
+
+.workspace-switch :is(a, button) {
+    padding: 7px 12px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+.workspace-switch :is([aria-pressed="true"], [aria-current="page"]) {
+    background: var(--green);
+    color: white;
+}
+.test-resources { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 18px 0 28px; font-size: 13px; color: var(--muted); }
+.test-resources a:hover { text-decoration: underline; }
