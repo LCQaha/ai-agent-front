@@ -24,13 +24,15 @@ describe('cosmetics history compatibility', () => {
     const expected = [
       { role: 'user', content: '甲？' }, { role: 'assistant', content: 'A。' },
       { role: 'user', content: '乙？' }, { role: 'assistant', content: 'B [3]' },
+      { type: 'history-only' },
     ];
-    expect(readCosmeticsHistory()).toEqual({ messages: expected, storageError: false });
-    expect(JSON.parse(sessionStorage.getItem(key))).toEqual([
-      { question: '乙？', answer: 'B [3]' }, { question: '甲？', answer: 'A。' },
+    expect(readCosmeticsHistory()).toMatchObject({ conversationId: null, messages: expected, storageError: false });
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem('ai-agent.cosmetics.history.v2')).entries).toEqual([
+      { question: '甲？', answer: 'A。' }, { question: '乙？', answer: 'B [3]' }, { type: 'history-only' },
     ]);
     expect(readCosmeticsHistory().messages).toEqual(expected);
-    expect(writeCosmeticsHistory([])).toBe(true);
+    expect(writeCosmeticsHistory({ conversationId: null, expiresAtMs: null, messages: [] })).toBe(true);
     expect(sessionStorage.getItem(key)).toBeNull();
   });
 });

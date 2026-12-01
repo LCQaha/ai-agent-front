@@ -46,7 +46,7 @@ describe('cosmetics chat', () => {
     await openChat(() => new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }));
     await askQuestion('怎么选？');
     const encoder = new TextEncoder();
-    const first = encoder.encode(eventFrame('turn.started', {}) + eventFrame('generation.started', {})
+    const first = encoder.encode(eventFrame('turn.started', { conversationId: 'beauty-a' }) + eventFrame('generation.started', {})
       + eventFrame('answer.delta', { text: '先确认' }));
     const split = first.indexOf(encoder.encode('先')[0]) + 1;
     input.enqueue(first.slice(0, split));
@@ -56,14 +56,14 @@ describe('cosmetics chat', () => {
     await flushPromises();
     expect(messages()).toEqual(['怎么选？', '先确认']);
     expect(wrapper.get('#send-button').element.disabled).toBe(true);
-    expect(sessionStorage.getItem('ai-agent.cosmetics.history.v1')).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem('ai-agent.cosmetics.history.v2'))).toMatchObject({ conversationId: 'beauty-a', entries: [] });
     input.enqueue(encoder.encode(eventFrame('answer.delta', { text: '肤质。' })));
     await flushPromises();
     expect(messages()).toEqual(['怎么选？', '先确认肤质。']);
     input.enqueue(encoder.encode(eventFrame('turn.finished', { status: 'completed' })));
     await flushPromises();
     expect(wrapper.get('#request-status').text()).toContain('已收到回复');
-    expect(JSON.parse(sessionStorage.getItem('ai-agent.cosmetics.history.v1'))).toEqual([
+    expect(JSON.parse(sessionStorage.getItem('ai-agent.cosmetics.history.v2')).entries).toEqual([
       { question: '怎么选？', answer: '先确认肤质。' },
     ]);
     expect(fetch).toHaveBeenCalledOnce();
@@ -73,7 +73,7 @@ describe('cosmetics chat', () => {
     ['失败终态', eventFrame('turn.finished', { status: 'failed', error: { code: 'model_unavailable', message: '生成暂不可用。' } }), '生成暂不可用。'],
     ['断流', '', '未收到 turn.finished'],
   ])('marks partial content on %s without resending, then stores only the next completed pair', async (_, end, reason) => {
-    const partial = eventFrame('turn.started', {}) + eventFrame('answer.delta', { text: '收到一半' });
+    const partial = eventFrame('turn.started', { conversationId: 'beauty-a' }) + eventFrame('answer.delta', { text: '收到一半' });
     const ask = vi.fn().mockResolvedValueOnce(new Response(partial + end, { headers: { 'Content-Type': 'text/event-stream' } }))
       .mockResolvedValueOnce(beautyStream('第二问的完整答案'));
     await openChat(ask);
@@ -96,7 +96,7 @@ describe('cosmetics chat', () => {
     const stream = new ReadableStream({ start(controller) { input = controller; }, cancel: cancelled });
     await openChat(() => new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }));
     await askQuestion('看看防晒');
-    const frame = eventFrame('turn.started', {}) + eventFrame('answer.delta', { text: '收到一半' });
+    const frame = eventFrame('turn.started', { conversationId: 'beauty-a' }) + eventFrame('answer.delta', { text: '收到一半' });
     input.enqueue(new TextEncoder().encode(frame));
     await flushPromises();
     expect(messages()).toContain('收到一半');
@@ -106,11 +106,11 @@ describe('cosmetics chat', () => {
     await flushPromises();
     expect(signal.aborted).toBe(true);
     expect(cancelled).toHaveBeenCalledOnce();
-    expect(sessionStorage.getItem('ai-agent.cosmetics.history.v1')).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem('ai-agent.cosmetics.history.v2'))).toMatchObject({ conversationId: 'beauty-a', entries: [] });
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it('renders answer-only responses as chronological FirstApp-style messages and restores them on refresh', async () => {
+  it('renders chronological messages, restores the transcript and continues the same session on refresh', async () => {
     const ask = vi.fn()
       .mockResolvedValueOnce(beautyStream('**规格**为 30 毫升。'))
       .mockResolvedValueOnce(beautyStream('资料不足。'));
@@ -126,12 +126,14 @@ describe('cosmetics chat', () => {
     expect(wrapper.get('.chat-panel .composer-area #message-input').isVisible()).toBe(true);
     expect(wrapper.find('[aria-label="本次检索片段"]').exists()).toBe(false);
     wrapper.unmount();
-    const afterRefresh = vi.fn();
+    const afterRefresh = vi.fn().mockResolvedValueOnce(beautyStream('我记得。'));
     await openChat(afterRefresh);
     expect(messages()).toEqual(transcript);
     expect(afterRefresh).not.toHaveBeenCalled();
+    await askQuestion('我之前问过什么？');
+    expect(JSON.parse(afterRefresh.mock.calls[0][0].body)).toEqual({ message: '我之前问过什么？', conversationId: 'beauty-a' });
     expect(ask.mock.calls.map(([request]) => JSON.parse(request.body))).toEqual([
-      { message: transcript[0] }, { message: transcript[2] },
+      { message: transcript[0] }, { message: transcript[2], conversationId: 'beauty-a' },
     ]);
   });
 
@@ -161,6 +163,7 @@ describe('cosmetics chat', () => {
     await openChat(ask, status);
     await askQuestion('这款的容量？');
     expect(messages()).toEqual(['这款的容量？', '容量是 30 ml。']);
+    expect(wrapper.get('.session-divider').text()).toContain('仅供回看');
     expect(fetch.mock.calls.map(([url, request]) => [url, request.credentials])).toEqual([
       [streamEndpoint, 'omit'], ['/api/ai/kb/ask', 'omit'],
     ]);
@@ -193,7 +196,8 @@ describe('cosmetics chat', () => {
     await flushPromises();
     expect(messages()).toEqual(['甲产品的规格？', '甲产品是 30 毫升。', '乙产品的规格？', '乙产品是 50 毫升。']);
     expect(ask.mock.calls.map(([request]) => JSON.parse(request.body))).toEqual([
-      { message: '甲产品的规格？' }, { message: '乙产品的规格？' }, { message: '乙产品的规格？' },
+      { message: '甲产品的规格？' }, { message: '乙产品的规格？', conversationId: 'beauty-a' },
+      { message: '乙产品的规格？', conversationId: 'beauty-a' },
     ]);
   });
 
@@ -231,12 +235,12 @@ describe('cosmetics chat', () => {
     expect(ask).toHaveBeenCalledOnce();
   });
 
-  it('does not send the management grant, prior turns or session ID, even when answering twice', async () => {
+  it('continues with just the public chat ID and never sends prior turns or the management grant', async () => {
     sessionStorage.setItem('ai-agent.kb.grant', JSON.stringify({
       token: 'admin-only', expiresAt: new Date(Date.now() + 60000).toISOString(),
     }));
     const ask = vi.fn()
-      .mockResolvedValueOnce(beautyStream('第一次回答', { conversationId: 'unexpected-id' }))
+      .mockResolvedValueOnce(beautyStream('第一次回答'))
       .mockResolvedValueOnce(beautyStream('第二次回答'));
     await openChat(ask);
     expect(fetch).not.toHaveBeenCalled();
@@ -244,7 +248,7 @@ describe('cosmetics chat', () => {
     await askQuestion('第二问');
     expect(messages()).toEqual(['第一问', '第一次回答', '第二问', '第二次回答']);
     expect(ask.mock.calls.map(([request]) => JSON.parse(request.body))).toEqual([
-      { message: '第一问' }, { message: '第二问' },
+      { message: '第一问' }, { message: '第二问', conversationId: 'beauty-a' },
     ]);
     for (const [request] of ask.mock.calls) {
       expect(request.method).toBe('POST');
@@ -252,7 +256,98 @@ describe('cosmetics chat', () => {
       expect(new Headers(request.headers).get('Accept')).toBe('text/event-stream');
       expect(new Headers(request.headers).has('Authorization')).toBe(false);
     }
-    expect(wrapper.text()).not.toContain('unexpected-id');
+    expect(wrapper.text()).not.toContain('beauty-a');
+  });
+
+  it('uses the same ID for all four messages in the reported conversation and a fresh ID after reset', async () => {
+    const prompts = ['你好', '你是谁', '我是张三', '我是谁？'];
+    const expiresAt = new Date(Date.now() + 60000).toISOString();
+    const ask = vi.fn();
+    for (const text of ['你好。', '我是妆研助手。', '张三你好。', '你叫张三。']) {
+      ask.mockResolvedValueOnce(beautyStream(text, { conversationId: 'beauty-1', expiresAt }));
+    }
+    ask.mockResolvedValueOnce(beautyStream('你希望我怎么称呼你？', { conversationId: 'beauty-2', expiresAt }));
+    await openChat(ask);
+    for (const prompt of prompts.slice(0, 3)) await askQuestion(prompt);
+    wrapper.unmount();
+    await openChat(ask);
+    await askQuestion(prompts[3]);
+    expect(messages().at(-1)).toBe('你叫张三。');
+    await wrapper.get('#new-chat').trigger('click');
+    await askQuestion(prompts[3]);
+    expect(messages()).toEqual(['我是谁？', '你希望我怎么称呼你？']);
+    expect(ask.mock.calls.map(([request]) => JSON.parse(request.body))).toEqual([
+      { message: prompts[0] }, ...prompts.slice(1).map(message => ({ message, conversationId: 'beauty-1' })),
+      { message: prompts[3] },
+    ]);
+  });
+
+  it.each(['http', 'session_expired', 'conversation_expired'])('detaches a stale session after %s and keeps the draft', async rejection => {
+    const response = rejection === 'http'
+      ? json({ message: 'session missing' }, 410)
+      : new Response(eventFrame('turn.finished', { status: 'failed', error: { code: rejection } }), {
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    const ask = vi.fn().mockResolvedValueOnce(beautyStream('记住了。')).mockResolvedValueOnce(response)
+      .mockResolvedValueOnce(beautyStream('新的一轮。', { conversationId: 'beauty-b' }));
+    await openChat(ask);
+    await askQuestion('记住代号');
+    await askQuestion('我的代号是什么？');
+    expect(wrapper.get('#message-input').element.value).toBe('我的代号是什么？');
+    expect(wrapper.get('.session-divider').text()).toContain('会话已过期');
+    wrapper.unmount();
+    await openChat(ask);
+    expect(wrapper.findAll('.session-divider')).toHaveLength(1);
+    await askQuestion('你好');
+    expect(JSON.parse(ask.mock.calls[2][0].body)).toEqual({ message: '你好' });
+    expect(messages()).toEqual(['记住代号', '记住了。', '你好', '新的一轮。']);
+  });
+
+  it('checks a saved deadline on refresh before the next message', async () => {
+    sessionStorage.setItem('ai-agent.cosmetics.history.v2', JSON.stringify({
+      conversationId: 'expired', expiresAtMs: Date.now() - 1000, entries: [{ question: '第一轮', answer: '旧回答' }],
+    }));
+    const ask = vi.fn().mockResolvedValueOnce(beautyStream('你好。'));
+    await openChat(ask);
+    expect(wrapper.get('.session-divider').text()).toContain('会话已过期');
+    await askQuestion('你好');
+    expect(JSON.parse(ask.mock.calls[0][0].body)).toEqual({ message: '你好' });
+  });
+
+  it('ignores a late reply from before a refresh and a new conversation', async () => {
+    let finish;
+    const old = vi.fn().mockResolvedValueOnce(beautyStream('旧回答'))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await openChat(old);
+    await askQuestion('旧会话');
+    await askQuestion('延迟响应');
+    const signal = old.mock.calls[1][0].signal;
+    wrapper.unmount();
+    expect(signal.aborted).toBe(true);
+    const fresh = vi.fn().mockResolvedValue(beautyStream('新回答', { conversationId: 'new' }));
+    await openChat(fresh);
+    await wrapper.get('#new-chat').trigger('click');
+    await askQuestion('新问题');
+    finish(beautyStream('旧请求的迟到回答'));
+    await flushPromises();
+    wrapper.unmount();
+    await openChat(fresh);
+    expect(messages()).toEqual(['新问题', '新回答']);
+    await askQuestion('继续');
+    expect(JSON.parse(fresh.mock.calls[1][0].body)).toEqual({ message: '继续', conversationId: 'new' });
+  });
+
+  it('continues a session established by the synchronous response', async () => {
+    const expiresAt = new Date(Date.now() + 60000).toISOString();
+    const ask = vi.fn().mockResolvedValue(json({ conversationId: 'sync', answer: '记住了。', expiresAt }));
+    await openChat(ask, 405);
+    await askQuestion('同步首轮');
+    wrapper.unmount();
+    const followUp = vi.fn().mockResolvedValue(beautyStream('记得。', { conversationId: 'sync', expiresAt }));
+    await openChat(followUp);
+    await askQuestion('流式续聊');
+    expect(JSON.parse(followUp.mock.calls[0][0].body)).toEqual({ conversationId: 'sync', message: '流式续聊' });
+    expect(JSON.parse(sessionStorage.getItem('ai-agent.cosmetics.history.v2')).expiresAtMs).toBe(Date.parse(expiresAt));
   });
 
   it('opens legacy question links in chat, leaving email verification on the file management view', async () => {

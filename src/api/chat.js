@@ -20,8 +20,7 @@ function expiredSessionError() {
   return new ChatRequestError('session_expired', '上一段会话已失效，请开始新会话。');
 }
 
-function httpError(status, appId) {
-  if (status === 410 && appId === 'firstapp') return expiredSessionError();
+function httpError(status) {
   const messages = {
     400: '请求参数有误，请检查输入后再发送。',
     401: '请求未获授权，请检查后端访问权限或模型配置。',
@@ -37,10 +36,9 @@ function httpError(status, appId) {
 }
 
 export function validateChatResponse(data, app) {
-  if (app?.id === COSMETICS_APP.id) {
-    if (typeof data?.answer !== 'string' || !data.answer.trim()) {
-      throw new ChatRequestError('invalid-response', '知识库没有返回有效的回答。');
-    }
+  // Older public Q&A backends return answer-only turns; display those as transcript-only.
+  if (app?.id === COSMETICS_APP.id && data?.conversationId == null
+      && typeof data?.answer === 'string' && data.answer.trim()) {
     return { answer: beautyAnswer(data) };
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)
@@ -49,7 +47,7 @@ export function validateChatResponse(data, app) {
     throw new ChatRequestError('invalid-response',
       '后端响应缺少有效的会话编号或回答，请检查聊天接口的响应格式。');
   }
-  const result = { conversationId: data.conversationId.trim(), answer: data.answer };
+  const result = { conversationId: data.conversationId.trim(), answer: app?.id === COSMETICS_APP.id ? beautyAnswer(data) : data.answer };
   if (typeof data.expiresAt === 'string' && Number.isFinite(Date.parse(data.expiresAt))) {
     result.expiresAt = data.expiresAt;
   }
@@ -147,7 +145,7 @@ export function sendEventStreamRequest({ app, onText, onStage, ...options }) {
           const { status, error } = readEventData(data) ?? {};
           if (status === 'completed') return;
           if (status === 'failed') {
-            if (error?.code === 'session_expired') throw expiredSessionError();
+            if (error?.code === 'session_expired' || error?.code === 'conversation_expired') throw expiredSessionError();
             const message = typeof error?.code === 'string' && error.code.trim()
               && typeof error.message === 'string' ? error.message.trim() : '';
             throw new ChatRequestError('generation-failed', message || '后端报告本轮生成失败。');
@@ -173,7 +171,7 @@ async function postChat({
   }
   if (signal?.aborted) throw abortedError();
   const payload = { message: message.trim() };
-  if (appId !== COSMETICS_APP.id && conversationId !== null && conversationId !== undefined) {
+  if (conversationId !== null && conversationId !== undefined) {
     if (typeof conversationId !== 'string' || !conversationId.trim()) {
       throw new ChatRequestError('invalid-conversation', '会话编号无效，请新建会话后再试。');
     }
@@ -211,6 +209,9 @@ async function postChat({
       signal: controller.signal,
     });
     if (!response.ok) {
+      if (response.status === 410 && (appId === 'firstapp' || appId === COSMETICS_APP.id)) {
+        throw expiredSessionError();
+      }
       // The knowledge endpoint sends a user-facing message identifying the failed RAG stage.
       if (appId === COSMETICS_APP.id) {
         if (accept === 'text/event-stream' && (response.status === 404 || response.status === 405)) {
@@ -222,7 +223,7 @@ async function postChat({
           throw new ChatRequestError('http', description);
         }
       }
-      throw httpError(response.status, appId);
+      throw httpError(response.status);
     }
     if (stopReason) throw stopReason;
     return read(response, controller.signal, restartIdleTimer);

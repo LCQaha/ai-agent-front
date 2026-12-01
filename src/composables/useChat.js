@@ -84,16 +84,23 @@ export function useChat({
   let disposed = false;
   let expiryTimer;
 
-  // 只为当前显示的会话计时。浏览器休眠、切应用和长请求结束后都按同一个截止时间重新检查。
+  function persistSession() {
+    if (selectedId.value === COSMETICS_APP.id) session.value.storageError = !writeCosmeticsHistory(session.value);
+  }
+
+  // Recheck the active session's absolute deadline after long requests and browser suspension.
   function checkExpiry() {
     clearTimeout(expiryTimer);
     const current = session.value;
     if (disposed || isPending.value || current.expiresAtMs === null) return;
     const remaining = current.expiresAtMs - Date.now();
-    if (remaining <= 0) markExpired(current);
-    else expiryTimer = setTimeout(checkExpiry, Math.min(remaining, MAX_TIMER_DELAY_MS));
+    if (remaining <= 0) {
+      markExpired(current);
+      persistSession();
+    } else expiryTimer = setTimeout(checkExpiry, Math.min(remaining, MAX_TIMER_DELAY_MS));
   }
 
+  checkExpiry();
   globalThis.document?.addEventListener('visibilitychange', checkExpiry);
   globalThis.window?.addEventListener('pageshow', checkExpiry);
 
@@ -117,9 +124,7 @@ export function useChat({
   function newConversation() {
     if (disposed || isPending.value) return false;
     sessions.set(selectedId.value, emptySession());
-    if (selectedId.value === COSMETICS_APP.id) {
-      session.value.storageError = !writeCosmeticsHistory([]);
-    }
+    persistSession();
     clearTimeout(expiryTimer);
     draftVersions.set(selectedId.value, 0);
     return true;
@@ -133,7 +138,6 @@ export function useChat({
   }
 
   async function receiveEventReply(options) {
-    const anonymous = options.app.id === COSMETICS_APP.id;
     let started = false;
     let streamId;
     try {
@@ -144,13 +148,17 @@ export function useChat({
           if (event !== 'turn.started') return;
           if (started) throw new ChatRequestError('invalid-response', '重复收到本轮开始事件。');
           started = true;
-          if (anonymous) return;
           const id = data?.conversationId;
+          if (id == null && !options.conversationId && options.app.id === COSMETICS_APP.id) return;
           if (typeof id !== 'string' || !id.trim() || (options.conversationId && id !== options.conversationId)) {
             throw new ChatRequestError('invalid-response', '事件流返回了无效的会话编号。');
           }
           streamId = id;
-          rememberConversation(session.value, data);
+          const current = session.value;
+          const oldId = current.conversationId;
+          const oldDeadline = current.expiresAtMs;
+          rememberConversation(current, data);
+          if (oldId !== current.conversationId || oldDeadline !== current.expiresAtMs) persistSession();
         },
         onText(text) {
           if (!started) throw new ChatRequestError('invalid-response', '尚未收到本轮开始事件。');
@@ -161,7 +169,7 @@ export function useChat({
       if (error.code === 'stream-endpoint-missing' && !options.signal.aborted) return transport(options);
       throw error;
     }
-    return anonymous ? { answer: streamedAnswer.value } : { conversationId: streamId, answer: streamedAnswer.value };
+    return { conversationId: streamId, answer: streamedAnswer.value };
   }
 
   async function send({ delivery = 'complete' } = {}) {
@@ -198,12 +206,17 @@ export function useChat({
         fetchImpl, timeoutMs, signal: controller.signal,
       });
       if (disposed || controller.signal.aborted) return { ok: false, code: 'disposed' };
-      if (appId !== COSMETICS_APP.id) rememberConversation(current, response);
+      if (current.conversationId && current.conversationId !== response.conversationId) {
+        throw new ChatRequestError('invalid-response', '后端返回的会话编号与当前会话不一致。');
+      }
+      if (response.conversationId) rememberConversation(current, response);
+      else if (current.messages.at(-1)?.type === 'history-only') current.messages.pop();
       current.messages.push(
         { role: 'user', content: message },
         { role: 'assistant', content: response.answer },
       );
-      if (appId === COSMETICS_APP.id) current.storageError = !writeCosmeticsHistory(current.messages);
+      if (!response.conversationId) current.messages.push({ type: 'history-only' });
+      persistSession();
       current.outcome = 'success';
       // Never clear or replace the user's next draft here.
       return { ok: true };
@@ -219,6 +232,7 @@ export function useChat({
       }
       if (error instanceof ChatRequestError && error.code === 'session_expired' && current.conversationId) {
         markExpired(current);
+        persistSession();
         current.error = '';
       } else if (appId !== COSMETICS_APP.id && current.conversationId === null) {
         current.error += ' 首轮未取得会话编号，可以重新发送；后台可能已执行上一条请求。';

@@ -2,7 +2,7 @@
 
 首页直接进入美妆咨询，可以输入产品名、肤质或选购问题。页头的「接口测试」和「数据库维护平台」各自打开独立标签页，首次进入时加载对应页面。
 
-妆研助手支持匿名提问。首页默认通过 SSE 逐段显示回答，每次检索只发送本轮问题。完整问答保存在当前标签页，刷新后可继续翻看。点击「新建会话」可以清空记录。若接收中断，页面保留收到的正文并标记中断，可编辑问题重新发送。
+妆研助手支持匿名提问。首页默认通过 SSE 逐段显示回答，续聊时随本轮问题发送会话 ID。当前标签页保存完整问答、会话 ID 和到期时间，刷新后仍可继续有效会话。点击「新建会话」可以清空记录。若接收中断，页面保留收到的正文并标记中断，可编辑问题重新发送。
 
 ## 接口测试
 
@@ -16,7 +16,7 @@
 
 ## 本地运行
 
-1. 在本地 `8090` 端口启动已启用知识库和 ETL 的后端。首页调用 `POST /ai/kb/ask/event-stream`，以 `turn.started` 开始，逐段接收 `answer.delta`，在 `turn.finished` 时结束。兼容旧后端时，仅在流接口返回 HTTP 404 或 405 后调用同步接口 `POST /ai/kb/ask`。
+1. 在本地 `8090` 端口启动已启用知识库和 ETL 的后端。首页调用 `POST /ai/kb/ask/event-stream`，以 `turn.started` 开始，逐段接收 `answer.delta`，在 `turn.finished` 时结束。仅在流接口返回 HTTP 404 或 405 后调用同步接口 `POST /ai/kb/ask`。
 2. 使用 Node.js 24.17 或兼容版本（具体范围见 `package.json`；有 nvm 时可执行 `nvm use`）。
 3. 在本目录执行：
 
@@ -44,7 +44,7 @@ cp .env.example .env.local
 - 模型回复经 `markdown-it` 解析，再经 `DOMPurify` 清理，支持标题、列表、引用、表格、链接、行内代码和代码块。用户输入始终按纯文本显示。
 - 原始 HTML 不执行；图片语法显示为文字说明，不自动请求模型输出的远程图片。代码块保留排版，暂未添加语法高亮和数学公式渲染。
 - 首轮只发送 `message`，接收后端返回的 `conversationId + answer`；后续请求自动带上同一个 ID。
-- 会话只保存在当前页面内存中。刷新或“新建会话”会清空页面记录，下次发送不带旧 ID；这不会删除后端旧会话的记忆。
+- 妆研助手在当前标签页的 sessionStorage 中保存会话和记录。旧版单轮问答只供回看，页面用分隔线标记。FirstApp 的页面状态在刷新时重置。两个页面均可用“新建会话”清空当前记录。
 - FirstApp 的完整回复请求发往 `POST /api/ai/first-app`，事件流请求发往 `POST /api/ai/first-app/event-stream`。事件流开始时从 `turn.started` 读取会话编号，两种回复方式共用该编号。
 - FirstApp 的完整回复和 `turn.started` 都携带服务端的到期时间 `expiresAt`。页面按这个时间标记过期会话，保留分隔线以上的消息，下次发送时开启新会话。若后端重启清空了内存，使用原 ID 续聊也可能得到一段空历史。
 - SSE 默认等待首个事件 150 秒，后续每收到有效事件就重新计算 150 秒的空闲时限。完整回复仍从点击发送起计时。
@@ -66,7 +66,7 @@ src/
 tests/                           # 离线请求状态与渲染测试
 ```
 
-使用 `{message, conversationId?} → {conversationId, answer}` 的对话应用在 `CONVERSATION_APPS` 注册。妆研助手使用同一聊天界面处理 `{message} → {answer}` 的单轮问答。
+使用 `{message, conversationId?} → {conversationId, answer}` 的对话应用在 `CONVERSATION_APPS` 注册。妆研助手使用同一会话协议，问答入口支持匿名访问。
 
 接入同一 SSE 协议的应用可以在注册表配置 `eventStreamEndpoint`。
 

@@ -22,6 +22,12 @@ const messageList = ref(null);
 const composing = ref(false);
 const conversationLabel = computed(() => session.value.conversationId
   ? `会话 ${session.value.conversationId.slice(0, 8)}` : '新会话 · 尚未开始');
+const historyHint = computed(() => {
+  const last = session.value.messages.at(-1);
+  if (!session.value.conversationId && last?.type === 'history-only') return '上一段记录仅供回看';
+  if (!session.value.conversationId && last?.type === 'session-expired') return '上一段会话已过期，下次提问会开启新会话';
+  return '可以接着上一轮提问，刷新本页可继续当前会话';
+});
 const requestStatus = computed(() => {
   if (pending.value && streamedAnswer.value) return '正在接收回答…';
   if (streamStage.value === 'generation.started') return '正在生成回答…';
@@ -86,7 +92,7 @@ watch([() => session.value.messages.length, pending, streamedAnswer, activeAppId
           <div>
             <template v-if="cosmeticsSelected">
               <h1 id="active-app-name">美妆咨询</h1>
-              <p class="chat-history-hint">每次提问独立回答，记录可在本页回看</p>
+              <p class="chat-history-hint">{{ historyHint }}</p>
             </template>
             <template v-else>
               <h2 id="active-app-name">{{ activeApp.name }}</h2>
@@ -119,6 +125,9 @@ watch([() => session.value.messages.length, pending, streamedAnswer, activeAppId
           <template v-for="(message, index) in session.messages" :key="`${activeAppId}-${index}`">
             <div v-if="message.type === 'session-expired'" class="session-divider" role="separator" aria-label="上一段会话已过期">
               上一段会话已过期
+            </div>
+            <div v-else-if="message.type === 'history-only'" class="session-divider" role="separator">
+              以上为旧版聊天记录，仅供回看
             </div>
             <article v-else class="message" :class="`message--${message.role}`">
               <span class="message-avatar" aria-hidden="true">{{ message.role === 'user' ? '你' : activeApp.name.charAt(0) }}</span>
