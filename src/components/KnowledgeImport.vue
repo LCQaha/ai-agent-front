@@ -6,7 +6,7 @@ import {
   readCodeStatus, requestCode, requestPart, requestUpload, verifyCode,
 } from '../api/knowledge.js';
 
-const props = defineProps({ targetDirectory: { type: String, default: '' }, initialGrant: Object, active: Boolean });
+const props = defineProps({ targetDirectory: { type: String, default: '' }, initialGrant: Object, active: Boolean, editing: Boolean });
 const emit = defineEmits(['authorized', 'imported']);
 const grantKey = 'ai-agent.kb.grant';
 const pendingKey = 'ai-agent.kb.challenge';
@@ -18,7 +18,8 @@ const cooldownHint = ref(null);
 const code = ref('');
 const grant = shallowRef(null);
 const now = ref(Date.now());
-const authBusy = ref(false);
+const authAction = ref('');
+const sendingCode = computed(() => authAction.value === 'send');
 const authError = ref('');
 const jobs = shallowRef([]);
 const batchDirectory = ref('');
@@ -32,6 +33,8 @@ const totalBytes = computed(() => jobs.value.reduce((sum, item) => sum + item.fi
 const settledBytes = ref(0);
 const fileInput = ref(null);
 const folderInput = ref(null);
+const startButton = ref(null);
+let pickerDirectory = null;
 const ticket = shallowRef(null);
 const parts = ref([]);
 const uploaded = ref(false);
@@ -78,7 +81,16 @@ function forgetGrant() {
 function focusAuthorization() {
   (codeInput.value || (resendSeconds.value ? cooldownHint.value : sendButton.value))?.focus();
 }
-defineExpose({ forgetGrant, focusAuthorization });
+function openPicker(folder = false) {
+  syncTime();
+  if (!props.editing || !grant.value || transferring.value) return;
+  const input = folder ? folderInput.value : fileInput.value;
+  if (!input) return;
+  pickerDirectory = props.targetDirectory;
+  input.value = '';
+  input.click();
+}
+defineExpose({ forgetGrant, focusAuthorization, openPicker, transferring });
 
 function savePending(value) {
   pending.value = value;
@@ -115,7 +127,7 @@ async function syncCooldown() {
 }
 
 function checkCooldownOnEntry() {
-  if (mounted && props.active && !grant.value && !pending.value && !authBusy.value) void syncCooldown();
+  if (mounted && props.active && !grant.value && !pending.value && !authAction.value) void syncCooldown();
 }
 watch(() => props.active, checkCooldownOnEntry);
 
@@ -155,10 +167,10 @@ onUnmounted(() => {
 
 async function getCode() {
   syncTime();
-  if (authBusy.value || resendSeconds.value) return;
+  if (authAction.value || resendSeconds.value) return;
   authRevision++;
   const requestedAt = now.value;
-  authBusy.value = true;
+  authAction.value = 'send';
   authError.value = '';
   try {
     const issued = await requestCode();
@@ -182,16 +194,16 @@ async function getCode() {
       if (!err.resendAt) void syncCooldown();
     } else authError.value = err.message;
   } finally {
-    authBusy.value = false;
+    authAction.value = '';
   }
 }
 
 async function unlock() {
   syncTime();
-  if (authBusy.value || !challenge.value || !/^\d{8}$/.test(code.value)) return;
+  if (authAction.value || !challenge.value || !/^\d{8}$/.test(code.value)) return;
   authRevision++;
   const id = challenge.value;
-  authBusy.value = true;
+  authAction.value = 'verify';
   authError.value = '';
   try {
     const verified = await verifyCode(id, code.value.trim());
@@ -212,7 +224,7 @@ async function unlock() {
       syncTime();
     }
   } finally {
-    authBusy.value = false;
+    authAction.value = '';
   }
 }
 
@@ -228,23 +240,35 @@ function clearTask() {
   error.value = '';
 }
 
-function chooseFiles(event, directory = false) {
+watch(() => props.editing, editing => {
+  if (editing) return;
+  pickerDirectory = null;
+  if (!transferring.value && !stage.value && !ticket.value && !results.value.length) {
+    jobs.value = [];
+  }
+});
+
+async function chooseFiles(event, directory = false) {
+  const destination = pickerDirectory ?? props.targetDirectory;
+  pickerDirectory = null;
+  syncTime();
+  if (!props.editing || !grant.value || transferring.value) return;
   const chosen = Array.from(event.target.files);
   if (!chosen.length) return;
   clearTask();
   results.value = [];
   settledBytes.value = 0;
   jobIndex.value = 0;
-  batchDirectory.value = props.targetDirectory;
+  batchDirectory.value = destination;
   batchDone.value = false;
   jobs.value = chosen.map(f => {
     const path = directory ? f.webkitRelativePath.split('/').slice(1).join('/') : f.name;
     const bytes = crypto.getRandomValues(new Uint8Array(32));
     const taskToken = btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/, '');
-    return { file: f, path: [props.targetDirectory, path].filter(Boolean).join('/'), requestId: crypto.randomUUID(), taskToken };
+    return { file: f, path: [destination, path].filter(Boolean).join('/'), requestId: crypto.randomUUID(), taskToken };
   });
-  if (directory) fileInput.value.value = '';
-  else folderInput.value.value = '';
+  await nextTick();
+  startButton.value?.focus();
 }
 
 function applyStatus(result) {
@@ -368,7 +392,7 @@ function notifyLibrary() {
 }
 
 async function upload() {
-  if (!job.value || transferring.value || batchDone.value) return;
+  if (!props.editing || !job.value || transferring.value || batchDone.value) return;
   const previousCount = results.value.length;
   transferring.value = true;
   error.value = '';
@@ -412,49 +436,39 @@ async function refresh() {
   }
 }
 
-function nextFile() {
-  clearTask();
-  jobs.value = [];
-  jobIndex.value = 0;
-  results.value = [];
-  settledBytes.value = 0;
-  batchDone.value = false;
-  fileInput.value.value = '';
-  folderInput.value.value = '';
-  fileInput.value.focus();
-}
 </script>
 
 <template>
-  <section class="kb-grid" aria-label="知识库原件上传">
+  <section class="kb-grid" :class="{ 'kb-has-job': job }" aria-label="知识库原件上传">
     <section class="kb-auth">
       <h2>开发者邮箱授权</h2>
       <p v-if="remaining" role="status">可浏览目录和上传文件，授权剩余 <strong>{{ countdown }}</strong></p>
       <template v-else>
         <p>通过开发者邮箱验证后，15 分钟内可浏览目录和上传文件。</p>
-        <button ref="sendButton" type="button" class="secondary-button" :disabled="authBusy || resendSeconds > 0" @click="getCode">
-          {{ resendSeconds ? resendSeconds + ' 秒后可重新发送' : challenge ? '重新发送验证码' : '发送验证码' }}
+        <button ref="sendButton" type="button" class="secondary-button kb-send-code"
+                :disabled="!!authAction || resendSeconds > 0" :aria-busy="sendingCode" @click="getCode">
+          <template v-if="sendingCode"><span class="kb-mail-spinner" aria-hidden="true"></span>正在发送验证码…</template>
+          <template v-else>{{ resendSeconds ? resendSeconds + ' 秒后可重新发送' : challenge ? '重新发送验证码' : '发送验证码' }}</template>
         </button>
+        <span class="visually-hidden" role="status">{{ sendingCode ? '正在向开发者邮箱发送验证码' : '' }}</span>
         <p v-if="resendSeconds && !challenge" ref="cooldownHint" tabindex="-1" role="status">验证码已申请。可在原申请页面输入，或等倒计时结束后在此申请新码。</p>
         <form v-if="challenge" class="kb-verify" @submit.prevent="unlock">
           <label for="kb-code">邮件中的 8 位验证码</label>
           <input id="kb-code" ref="codeInput" v-model="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required>
-          <button class="send-button" :disabled="authBusy || code.length !== 8">验证并授权</button>
+          <button class="send-button" :disabled="!!authAction || code.length !== 8" :aria-busy="authAction === 'verify'">验证并授权</button>
         </form>
       </template>
       <p v-if="authError" class="error-message" role="alert">{{ authError }}</p>
     </section>
 
-    <section class="kb-panel">
+    <template v-if="editing">
+      <input id="kb-file" ref="fileInput" type="file" multiple hidden aria-label="选择文件" :disabled="transferring || !remaining" @change="chooseFiles($event)">
+      <input id="kb-folder" ref="folderInput" type="file" webkitdirectory multiple hidden aria-label="选择文件夹，导入其内容" :disabled="transferring || !remaining" @change="chooseFiles($event, true)">
+    </template>
+    <section v-if="job" class="kb-panel">
       <h2>导入原件</h2>
-      <p class="kb-destination">目标目录　{{ (job ? batchDirectory : targetDirectory) || '知识库根目录' }}</p>
-      <div class="kb-pickers">
-        <div><label for="kb-file">选择文件</label>
-          <input id="kb-file" ref="fileInput" type="file" multiple :disabled="transferring" @change="chooseFiles($event)"></div>
-        <div><label for="kb-folder">选择文件夹，导入其内容</label>
-          <input id="kb-folder" ref="folderInput" type="file" webkitdirectory multiple :disabled="transferring" @change="chooseFiles($event, true)"></div>
-      </div>
-      <p v-if="job && !isBatch" class="kb-destination">{{ job.path }}</p>
+      <p class="kb-destination">目标目录　{{ batchDirectory || '知识库根目录' }}</p>
+      <p v-if="!isBatch" class="kb-destination">{{ job.path }}</p>
       <div v-if="isBatch" class="kb-batch-progress">
         <div class="kb-batch-heading"><strong>整批导入进度</strong><span>{{ batchPercent }}%</span></div>
         <progress :value="batchPercent" max="100" aria-label="整批导入进度"></progress>
@@ -465,12 +479,12 @@ function nextFile() {
         </div>
       </div>
       <div class="kb-actions">
-        <button v-if="!batchDone" type="button" class="send-button"
+        <button v-if="editing && !batchDone" ref="startButton" type="button" class="send-button"
                 :disabled="!file || transferring || (!remaining && !uploaded && state !== 'VERIFYING')" @click="upload">
           {{ transferring ? '处理中…' : uploaded ? '确认上传' : ticket ? '继续上传' : '开始上传' }}
         </button>
         <button v-if="ticket && !batchDone && !(isBatch && transferring)" type="button" class="secondary-button" :disabled="transferring" @click="refresh">刷新状态</button>
-        <button v-if="batchDone" type="button" class="secondary-button" @click="nextFile">选择下一份文件</button>
+        <button v-if="editing && batchDone" type="button" class="secondary-button" @click="openPicker()">选择下一份文件</button>
       </div>
       <p v-if="stage && (!isBatch || (!transferring && !batchDone))" class="kb-stage" role="status">{{ stage }}</p>
       <div v-if="!isBatch && ticket && !finished && !terminal" class="kb-progress">
@@ -497,17 +511,20 @@ function nextFile() {
 </template>
 
 <style scoped>
-.kb-grid { display: grid; grid-template-columns: minmax(210px, 290px) minmax(0, 1fr); gap: 24px; }
+.kb-grid { display: grid; gap: 24px; }
+.kb-grid.kb-has-job { grid-template-columns: minmax(210px, 290px) minmax(0, 1fr); }
 .kb-auth, .kb-panel { padding: 24px; border: 1px solid var(--line); border-radius: 16px; }
 .kb-auth { background: #eef2e9; }
+.kb-send-code { display: inline-flex; align-items: center; gap: 7px; }
+.kb-mail-spinner { width: 1em; height: 1em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: kb-mail-spin .75s linear infinite; }
+@keyframes kb-mail-spin { to { transform: rotate(1turn); } }
 .kb-panel { min-width: 0; background: #fffefa; }
 .kb-destination, .kb-panel li { overflow-wrap: anywhere; font-size: 13px; margin: 10px 0; }
-.kb-pickers { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 12px; }
 h2 { font-size: 18px; margin: 0 0 18px; }
 .kb-auth > p { font-size: 13px; }
 .kb-actions, .kb-progress { display: flex; gap: 12px; align-items: center; margin: 18px 0; }
 .kb-verify { margin-top: 16px; }
-.kb-verify input, input[type=file] { color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px; width: 100%; background: white; font: inherit; font-size: 14px; }
+.kb-verify input { color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px; width: 100%; background: white; font: inherit; font-size: 14px; }
 .kb-verify button { margin-top: 10px; }
 .kb-stage { font-size: 14px; color: var(--green); font-weight: 600; }
 .kb-progress { font-size: 12px; }
@@ -523,5 +540,5 @@ progress { width: min(300px, 80%); accent-color: var(--green); }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
 .error-message { margin-top: 12px; }
-@media (max-width: 640px) { .kb-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; } .kb-auth, .kb-panel { padding: 17px; } }
+@media (max-width: 640px) { .kb-grid.kb-has-job { grid-template-columns: minmax(0, 1fr); gap: 14px; } .kb-auth, .kb-panel { padding: 17px; } }
 </style>

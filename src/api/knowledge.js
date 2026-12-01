@@ -8,14 +8,14 @@ export class KnowledgeApiError extends Error {
   }
 }
 
-async function request(path, { method = 'POST', body, grant, taskToken } = {}) {
+async function request(path, { method = 'POST', body, grant, taskToken, signal } = {}) {
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (grant) headers.Authorization = 'Bearer ' + grant;
   if (taskToken) headers['X-Task-Token'] = taskToken;
   const response = await fetch(base + path, {
     method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-    cache: 'no-store',
+    cache: 'no-store', signal,
   });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
@@ -121,4 +121,18 @@ export function getKnowledgeDownload(documentId, grant) {
 export async function deleteKnowledgeFile(documentId, grant) {
   const response = await request('/files/' + encodeURIComponent(documentId), { method: 'DELETE', grant });
   return response.status;
+}
+
+export async function deleteKnowledgeDirectory(path, grant) {
+  const params = new URLSearchParams({ path });
+  const response = await request('/directories?' + params, { method: 'DELETE', grant });
+  return response.status;
+}
+
+export function readKnowledgeIndex(documentId, grant, signal) {
+  return api('/files/' + encodeURIComponent(documentId) + '/index', { method: 'GET', grant, signal });
+}
+
+export function enqueueKnowledgeIndex(documentId, grant, signal) {
+  return api('/files/' + encodeURIComponent(documentId) + '/index', { grant, signal });
 }

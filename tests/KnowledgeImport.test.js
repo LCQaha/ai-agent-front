@@ -67,6 +67,10 @@ async function pickFile() {
   return file;
 }
 
+function mountEditor(props = {}) {
+  return mount(KnowledgeImport, { props: { editing: true, ...props } });
+}
+
 const task = {
   taskId: 'id-1', taskToken: 'status-only', state: 'PENDING_UPLOAD', bucket: 'test-bucket',
   uploadMode: 'single', url: 'http://localhost:9000/signed', headers: { 'If-None-Match': '*' },
@@ -74,6 +78,50 @@ const task = {
 };
 
 describe('Knowledge import', () => {
+  it('keeps authorization in browse mode and drops an unstarted selection when editing ends', async () => {
+    const backend = vi.fn();
+    vi.stubGlobal('fetch', backend);
+    wrapper = mount(KnowledgeImport);
+    await authorize(backend);
+    expect(wrapper.find('#kb-file').exists()).toBe(false);
+    await wrapper.setProps({ editing: true, targetDirectory: 'guides' });
+    const pickerClick = vi.spyOn(wrapper.get('#kb-file').element, 'click');
+    wrapper.vm.openPicker();
+    expect(pickerClick).toHaveBeenCalledOnce();
+    await wrapper.setProps({ targetDirectory: 'brands' });
+    await pickFile();
+    expect(wrapper.get('.kb-panel').text()).toContain('guides/example.md');
+    await wrapper.setProps({ editing: false });
+    expect(wrapper.find('.kb-panel').exists()).toBe(false);
+    expect(wrapper.get('.kb-auth').text()).toContain('授权剩余');
+    await wrapper.setProps({ editing: true });
+    expect(wrapper.find('.kb-panel').exists()).toBe(false);
+    expect(backend).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a sending indicator until the email request settles and prevents a second request', async () => {
+    let finishMail;
+    const backend = vi.fn(() => new Promise(resolve => { finishMail = resolve; }));
+    vi.stubGlobal('fetch', backend);
+    wrapper = mount(KnowledgeImport);
+    const button = wrapper.get('.kb-auth button[type="button"]');
+
+    await button.trigger('click');
+    expect(button.text()).toContain('正在发送验证码');
+    expect(button.attributes('aria-busy')).toBe('true');
+    expect(button.element.disabled).toBe(true);
+    expect(button.find('.kb-mail-spinner').exists()).toBe(true);
+    await button.trigger('click');
+    expect(backend).toHaveBeenCalledTimes(1);
+
+    finishMail(json({ challengeId: 'c1' }));
+    await flushPromises();
+    expect(button.find('.kb-mail-spinner').exists()).toBe(false);
+    expect(button.attributes('aria-busy')).toBe('false');
+    expect(button.text()).toContain('秒后可重新发送');
+    expect(wrapper.get('#kb-code').exists()).toBe(true);
+  });
+
   it('distinguishes an unavailable backend from a mail error returned by that backend', async () => {
     const backend = vi.fn()
       .mockResolvedValueOnce(new Response('', { status: 502 }))
@@ -90,10 +138,10 @@ describe('Knowledge import', () => {
     const backend = vi.fn();
     vi.stubGlobal('fetch', backend);
     const puts = storageStub();
-    wrapper = mount(KnowledgeImport);
-    const file = await pickFile();
-    expect(wrapper.get('button.send-button').element.disabled).toBe(true);
+    wrapper = mountEditor();
+    expect(wrapper.get('#kb-file').element.disabled).toBe(true);
     await authorize(backend);
+    const file = await pickFile();
     backend.mockResolvedValueOnce(json(task)).mockResolvedValueOnce(json({
       state: 'READY', filename: 'example.md', actualSize: 4, versionId: 'stored-version-1',
     }));
@@ -126,9 +174,9 @@ describe('Knowledge import', () => {
     const backend = vi.fn();
     vi.stubGlobal('fetch', backend);
     const puts = storageStub(req => ({ eTag: '"' + req.url.slice(-1) + '"' }));
-    wrapper = mount(KnowledgeImport);
-    await pickFile();
+    wrapper = mountEditor();
     await authorize(backend);
+    await pickFile();
     backend.mockResolvedValueOnce(json({ ...task, uploadMode: 'multipart', partSize: 2 }))
       .mockResolvedValueOnce(json({ url: 'http://localhost:9000/part-1' }))
       .mockResolvedValueOnce(json({ detail: '授权已过期' }, 401));
@@ -152,7 +200,7 @@ describe('Knowledge import', () => {
     const backend = vi.fn();
     vi.stubGlobal('fetch', backend);
     const puts = storageStub();
-    wrapper = mount(KnowledgeImport, { props: { targetDirectory: '美妆' } });
+    wrapper = mountEditor({ targetDirectory: '美妆' });
     await authorize(backend);
     const files = ['source/README.md', 'source/brands/README.md'].map(path => {
       const file = new File(['abcd'], 'README.md');
@@ -179,7 +227,7 @@ describe('Knowledge import', () => {
     const backend = vi.fn();
     vi.stubGlobal('fetch', backend);
     const puts = storageStub(undefined, { manual: true });
-    wrapper = mount(KnowledgeImport);
+    wrapper = mountEditor();
     await authorize(backend);
     await pickFiles([new File(['1234'], 'small.md'), new File(['123456789012'], 'large.md')]);
     const selector = 'progress[aria-label="整批导入进度"]';
@@ -197,6 +245,8 @@ describe('Knowledge import', () => {
 
     await click('开始上传');
     await vi.waitFor(() => expect(puts).toHaveLength(1));
+    await wrapper.setProps({ editing: false });
+    expect(wrapper.find('.kb-panel .send-button').exists()).toBe(false);
     puts[0].upload.onprogress({ loaded: 4 });
     puts[0].finish();
     await vi.waitFor(() => expect(puts).toHaveLength(2));
@@ -220,7 +270,7 @@ describe('Knowledge import', () => {
     const backend = vi.fn();
     vi.stubGlobal('fetch', backend);
     const puts = storageStub();
-    wrapper = mount(KnowledgeImport);
+    wrapper = mountEditor();
     await authorize(backend);
     await pickFiles([new File(['old'], 'old.md'), new File(['bad'], 'rejected.md'), new File(['new'], 'new.md')]);
     backend.mockResolvedValueOnce(json({ state: 'UNCHANGED' }))
@@ -242,7 +292,7 @@ describe('Knowledge import', () => {
     const backend = vi.fn();
     vi.stubGlobal('fetch', backend);
     const puts = storageStub(undefined, { manual: true });
-    wrapper = mount(KnowledgeImport);
+    wrapper = mountEditor();
     await authorize(backend);
     await pickFiles([new File(['1234'], 'first.md'), new File(['123456789012'], 'second.md')]);
     const bar = wrapper.get('progress[aria-label="整批导入进度"]').element;
@@ -280,7 +330,7 @@ describe('Knowledge import', () => {
   it('reuses the file request identity after losing the registration response', async () => {
     const backend = vi.fn();
     vi.stubGlobal('fetch', backend);
-    wrapper = mount(KnowledgeImport);
+    wrapper = mountEditor();
     await authorize(backend);
     await pickFile();
     backend.mockRejectedValueOnce(new TypeError('连接中断')).mockResolvedValueOnce(json({state:'UNCHANGED'}));
